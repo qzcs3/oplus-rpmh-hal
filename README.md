@@ -11,8 +11,13 @@ not a standalone rpmh service — on the Ace 6 it is registered by
 by reverse engineering; see
 `patches/Decompilation/oplus-rpmh/oplus-rpmh_V1/RE_SUMMARY.md`).
 
-> Status: C++ source implemented. Build/flash/verify state is tracked in
-> `patches/Documentation/HALS-rdMap.md` (HAL-M11).
+> Status: source implemented, built, host-tested, and **live on the A52s**
+> as of `v18` (2026-12-09): `vendor.rpmh-aidl-1` runs as
+> `u:r:oplus_hal_rpmh:s0` with `0` AVCs (AIDL+HIDL); a live binder probe
+> returns real `/sys/power/rpmh_stats/master_stats` values (APSS + 5
+> subsystems, donor-raw hex). Details in
+> `patches/Documentation/HALS-rdMap.md` (HAL-M11) and
+> `analyzing/logcat-p2/md/logcat_v18_hal_m11_report.md`.
 
 ## Interface (V1, transaction codes 1–3)
 
