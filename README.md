@@ -1,57 +1,78 @@
-# OplusRpmh
+# OplusRpmh — subsystem sleep-state telemetry for `vendor.oplus.hardware.rpmh.IRpmh`
 
-A pure-Rust implementation of the OPlus RPMH (Resource Power Manager Hardened)
-AIDL HAL (`vendor.oplus.hardware.rpmh.IRpmh` V1).
+ColorOS 17.0.1 (Android 17) RPMH HAL adapted for the Samsung Galaxy A52s
+5G (`a52sxq`, SM7325).
 
-## What it does
+The framework/dumpstate half is unchanged: clients talk to
+`vendor.oplus.hardware.rpmh.IRpmh/default` version 1 (hash
+`acf5f9a3960fb9a2f76f86947dff5ca9e0c86e05`, 3 RPCs). The donor daemon is
+not a standalone rpmh service — on the Ace 6 it is registered by
+`android.hardware.power.stats-impl.oplus` (clean-room semantics recovered
+by reverse engineering; see
+`patches/Decompilation/oplus-rpmh/oplus-rpmh_V1/RE_SUMMARY.md`).
 
-Functionally, RPMH is the sleep-state telemetry source. The framework asks it
-how long each subsystem has slept and how many times it entered sleep, which
-feeds the platform's power statistics and idle-state reporting.
+> Status: C++ source implemented. Build/flash/verify state is tracked in
+> `patches/Documentation/HALS-rdMap.md` (HAL-M11).
 
-The service reports subsystem sleep-state information over AIDL. It registers
-`vendor.oplus.hardware.rpmh.IRpmh/default`, answers per-subsystem queries with
-the subsystem name, transition count and accumulated residency read from the
-platform's kernel statistics, and provides a trigger-dump method. The binder
-transport is implemented directly against the stable `libbinder_ndk` C API, so
-the crate contains no C or C++ sources and no generated backend library.
+## Interface (V1, transaction codes 1–3)
+
+| # | Method | Returns |
+| --- | --- | --- |
+| 1 | `getPowerStateSubsystemSleepState(String, out PowerStateSubsystemSleepState)` | `Result` |
+| 2 | `getPowerStateSubsystemSleepStateList(out List<PowerStateSubsystemSleepState>)` | `Result` |
+| 3 | `triggerDumpType(int32_t)` | `int32_t` |
+
+`Result`: `OK=0`, `UN_SUPPORTED=-1`, `PERMISSION_DENIED=-2`,
+`BAD_VALUE=-3`, `INVALID_OPERATION=-4`.
+
+## A52s adaptation (donor-faithful semantics, A52s node)
+
+- The donor parses OPlus-custom hex nodes (`oplus_rpmh_master_stats`) that
+  do not exist on A52s. This implementation parses the real A52s node
+  `/sys/power/rpmh_stats/master_stats` (block format) into the same fields:
+  `name` = block header, `totalTransitions` = `Sleep Count`,
+  `residencyInMsecSinceBoot` = `Sleep Accumulated Duration` (raw hex values,
+  no unit conversion — mirroring the donor parser). `version`,
+  `lastEntryTimestampMs` and `supportedOnlyInSuspend` stay `0/false`
+  exactly as the donor parser leaves them.
+- Subsystems present on A52s: `APSS`, `MPSS`, `WPSS`, `ADSP`,
+  `ADSP_ISLAND`, `CDSP`. Unknown names return `UN_SUPPORTED`;
+  `getPowerStateSubsystemSleepStateList` returns them alphabetically and
+  always `OK` (donor behavior), with the donor's 5 s cache.
+- Gates mirrored from the donor binary: getters require caller UID < 1001
+  (else `PERMISSION_DENIED`); `vendor.oplus.rpmh.support` property
+  (default `"true"`) gates both getters; `triggerDumpType` requires
+  UID 1000 and both `sys.oplus.rpmh.trigger_dump` and
+  `persist.version.confidential` == `"true"` (both unset on A52s, so dump
+  triggering stays inert), with the donor's exception codes
+  (-1 UID / -7 props off / -3 bad type) and write-failure semantics.
 
 ## Layout
 
-- `aidl/` — the interface, parcelable and result-enum definitions.
-- `rust/` — the crate: platform parser core, host-testable I/O shim, wire
-  helpers, transaction dispatch and the service entry point.
-- `scripts/` — build and staging helpers.
-
-## Requirements
-
-- The Rust toolchain pinned in `rust/rust-toolchain.toml`.
-- An Android NDK providing `aarch64-linux-android35-clang`. Set
-  `ANDROID_NDK_HOME` to the NDK root.
-- A platform `libbinder_ndk.so` exporting `AServiceManager_addService` and the
-  `ABinderProcess_*` entry points. Set `LIBBINDER_NDK` to its path.
-
-## Prebuilt
-
-[Get Prebuilt](https://github.com/Xia-s-Projekt/oplus-rpmh-hal/releases/latest) — AArch64 ODM archive containing the service under `odm/bin/hw/`, its init rc under `odm/etc/init/`, and the VINTF manifest under `odm/etc/vintf/manifest/`.
+- `aidl/` — the interface, parcelable and result-enum definitions (reused).
+- `src/RpmhBackend.{h,cpp}` — AIDL-free backend: master_stats parser,
+  5 s cache, trigger-dump writer.
+- `src/RpmhService.cpp` — `BnRpmh` service, UID/property gates, main().
+- `src/compat_include/` — NDK binder header shims (`android/*`).
+- `include/log/log.h` — logging shim.
+- `standalone/build.sh` — NDK 27 + build-tools 34 `aidl` build (API 30,
+  LL-NDK only); emits binary + `.rc` + VINTF manifest (donor-exact, no
+  `<version>` element) into `standalone/dist/` and runs host tests +
+  `standalone/verify.sh` (incl. BpRpmh ABI parity vs the donor `V1-ndk.so`).
+- `standalone/selinux/vendor_rpmh_sepolicy.cil.fragment` — SELinux fragment.
+- `rust/` — upstream reference implementation, kept for reference only.
+  Not used: its hand-rolled binder writes the parcelable before the
+  `Result` (wrong wire order vs the donor), its Qcom parser does not
+  match the donor or the A52s node format, and it carries MTK
+  parsers/subsystems that must not ship on SM7325.
 
 ## Build
 
 ```bash
-export ANDROID_NDK_HOME=/path/to/android-ndk
-export LIBBINDER_NDK=/path/to/libbinder_ndk.so
-scripts/build_rust.sh
+bash standalone/build.sh
 ```
 
-The script runs the host unit tests, then cross-builds the release binary to
-`rust/target/aarch64-linux-android/release/vendor.oplus.hardware.rpmh-V1-service`.
-
-## Staging
-
-```bash
-ROM_TREE=/path/to/unpacked/rom scripts/stage_vendor.sh
-```
-
-`ROM_TREE` is the root of an unpacked ROM tree. The script installs the binary
-at `vendor/bin/hw/vendor.oplus.hardware.rpmh-V1-service`; the init rc and VINTF
-manifest that reference that path are supplied by the target platform.
+Requires NDK 27 and build-tools 34 `aidl` (paths in `standalone/build.sh`,
+overridable via `NDK`/`AIDL` env vars) and
+`patches/Decompilation/oplus-rpmh/oplus-rpmh_V1/bin/vendor.oplus.hardware.rpmh-V1-ndk.so`
+for the Bp parity check in `verify.sh`.

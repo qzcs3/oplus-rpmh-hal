@@ -12,6 +12,8 @@
 /build/
 /dist/
 /out/
+/standalone/build/
+/standalone/dist/
 
 # Editor and OS files
 *.swp

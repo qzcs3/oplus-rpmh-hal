@@ -1,0 +1,86 @@
+; Reference SELinux CIL fragment for Samsung Galaxy A52s 5G (plat_sepolicy_vers=30.0)
+; HAL-M11: OPlus RPMH AIDL HAL (vendor.oplus.hardware.rpmh.IRpmh/default)
+;
+; Stage into target/vendor/etc/selinux/{vendor_sepolicy.cil,vendor_service_contexts,vendor_file_contexts}
+; ONLY when explicitly approved for vendor.img integration.
+;
+; Donor (Ace 6) domain hal_oplus_rpmh_aidl_default with service
+; hal_oplus_rpmh_aidl_service; AIDL client dumpstate only, HIDL clients
+; platform_app/system_server/system_app. On the A52s the observed caller is
+; system_app_30_0 (uid 1000). CIL names are versioned: system_app_30_0,
+; system_server_30_0, dumpstate_30_0.
+;
+; The daemon reads /sys/power/rpmh_stats/master_stats (type sysfs on A52s,
+; verified on-device) and the gate properties vendor.oplus.rpmh.support
+; (vendor_public_vendor_default_prop), sys.oplus.rpmh.trigger_dump and
+; persist.version.confidential (system_prop). triggerDumpType writes are
+; gated off by default (both trigger props unset); donor write targets are
+; allowed on their narrow A52s types (proc_sysrq for
+; /proc/sysrq-trigger). /sys/kernel/boot_adsp/ssr carries the generic sysfs
+; label on A52s, so no write allow is granted for it (the feature stays
+; unreachable unless the props are enabled AND policy is extended).
+;
+; --- vendor_service_contexts ---
+; vendor.oplus.hardware.rpmh.IRpmh/default u:object_r:oplus_hal_rpmh_service:s0
+;
+; --- vendor_file_contexts ---
+; /(vendor|system/vendor|odm)/bin/hw/vendor\.oplus\.hardware\.rpmh-V1-service u:object_r:oplus_hal_rpmh_exec:s0
+;
+; --- vendor_sepolicy.cil ---
+; === HAL-M11: OPlus RPMH AIDL HAL (V1) ===
+(type oplus_hal_rpmh)
+(roletype object_r oplus_hal_rpmh)
+(type oplus_hal_rpmh_exec)
+(roletype object_r oplus_hal_rpmh_exec)
+(type oplus_hal_rpmh_service)
+(roletype object_r oplus_hal_rpmh_service)
+
+(typeattribute hal_rpmh)
+(typeattribute hal_rpmh_client)
+(typeattribute hal_rpmh_server)
+
+(typeattributeset domain (oplus_hal_rpmh))
+(typeattributeset halserverdomain (oplus_hal_rpmh))
+(typeattributeset mlstrustedsubject (oplus_hal_rpmh))
+(typeattributeset hal_rpmh (oplus_hal_rpmh))
+(typeattributeset hal_rpmh_server (oplus_hal_rpmh))
+(typeattributeset hal_rpmh_client (system_app_30_0 system_server_30_0 dumpstate_30_0))
+(typeattributeset file_type (oplus_hal_rpmh_exec))
+(typeattributeset exec_type (oplus_hal_rpmh_exec))
+(typeattributeset vendor_file_type (oplus_hal_rpmh_exec))
+(typeattributeset hal_service_type (oplus_hal_rpmh_service))
+(typeattributeset vendor_service (oplus_hal_rpmh_service))
+(typeattributeset service_manager_type (oplus_hal_rpmh_service))
+
+; Init domain transition
+(allow init_30_0 oplus_hal_rpmh_exec (file (read getattr map execute open)))
+(allow init_30_0 oplus_hal_rpmh (process (transition siginh rlimitinh)))
+(dontaudit init_30_0 oplus_hal_rpmh (process (noatsecure)))
+(allow oplus_hal_rpmh oplus_hal_rpmh_exec (file (read getattr map execute open entrypoint)))
+(typetransition init_30_0 oplus_hal_rpmh_exec process oplus_hal_rpmh)
+
+; ServiceManager & Binder IPC
+(allow hal_rpmh_server oplus_hal_rpmh_service (service_manager (add find)))
+(allow hal_rpmh_client oplus_hal_rpmh_service (service_manager (find)))
+(dontaudit untrusted_app_30_0 oplus_hal_rpmh_service (service_manager (find)))
+(dontaudit shell oplus_hal_rpmh_exec (file (read)))
+(allow hal_rpmh_client hal_rpmh_server (binder (call transfer)))
+(allow hal_rpmh_server hal_rpmh_client (binder (transfer)))
+(allow hal_rpmh_client hal_rpmh_server (fd (use)))
+(allow hal_rpmh_server servicemanager_30_0 (binder (call transfer)))
+(allow servicemanager_30_0 hal_rpmh_server (binder (call transfer)))
+(allow servicemanager_30_0 hal_rpmh_server (dir (search)))
+(allow servicemanager_30_0 hal_rpmh_server (file (read open)))
+(allow servicemanager_30_0 hal_rpmh_server (process (getattr)))
+
+; Subsystem sleep-state stats node (A52s: /sys/power/rpmh_stats/master_stats, type sysfs).
+(allow oplus_hal_rpmh sysfs (dir (search read open getattr)))
+(allow oplus_hal_rpmh sysfs (file (read open getattr)))
+
+; Gate property reads (defaults in code: support=true, trigger props=false).
+(allow oplus_hal_rpmh vendor_public_vendor_default_prop (file (read open getattr)))
+(allow oplus_hal_rpmh system_prop (file (read open getattr)))
+
+; triggerDumpType type 1 target (/proc/sysrq-trigger), unreachable while the
+; gate props are unset.
+(allow oplus_hal_rpmh proc_sysrq (file (write open getattr)))
